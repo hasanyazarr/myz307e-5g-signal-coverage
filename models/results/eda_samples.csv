@@ -1,0 +1,6 @@
+from_samples,to_samples,squares
+3,9,140
+10,29,162
+30,99,247
+100,299,159
+300,Inf,196

@@ -1,0 +1,349 @@
+% Project report, MYZ 307E. Build with ./build.sh
+% Numbers, table rows and figures come from generated/ (make_report_inputs.m).
+\documentclass[conference]{IEEEtran}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,booktabs,cite,flushend,graphicx,tabularx,tikz,url}
+\usepackage[hidelinks]{hyperref}
+\usetikzlibrary{positioning}
+\definecolor{ink}{HTML}{16224F}
+\definecolor{tint}{HTML}{F1F5FF}
+\definecolor{ours}{HTML}{E4532B}
+\graphicspath{{generated/}}
+\input{generated/numbers}
+\newcommand{\Sone}{Submission~\#1}
+\newcommand{\Stwo}{Submission~\#2}
+% Plain \input is not allowed right before a table rule.
+\makeatletter\newcommand{\tablerows}[1]{\@@input generated/#1 }\makeatother
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+
+\begin{document}
+
+\title{Predicting 5G Signal Coverage from\\4G Measurements and Nearby 5G Measurements}
+
+% The version for Ninova also shows the student numbers (report_ninova.tex, not in the repository).
+\providecommand{\studentnumbers}{}
+\author{\IEEEauthorblockN{\begin{tabular}{cccc}
+Hasan Yazar & Abdurrahman Kaya & Ay\c{c}a Bilgesu G\"uner & Elay Mammadli
+\studentnumbers
+\end{tabular}}
+\IEEEauthorblockA{MYZ 307E: Machine Learning for Electrical and Electronics Engineering\\
+Istanbul Technical University, December 2026}}
+
+\maketitle
+
+\begin{abstract}
+Coverage maps show where a mobile network is strong or weak, but measuring every street is expensive. We predict the 5G signal strength of map squares in which 5G was not measured, as part of MATLAB and Simulink Challenge Project 151. The two earlier solutions of this project predict the signal mainly from location. We reran the first one on its own data and tested both on measurements from the AT\&T network in Indianapolis. Our method uses a different source of information. A random forest first predicts 5G from the 4G signals measured in the same square, and kriging then corrects this prediction with nearby 5G measurements. Close to measured squares, our error is level with that of the best baseline model (\oursRand{} and \bestRand{}~dB). In an unmeasured district it is \gainDist\% lower. In a neighbouring region it is \gainRtwoFwd\% lower (\oursRtwoFwd{} instead of \bestRtwoFwd{}~dB), and \gainRtwoRev\% lower when the two regions are swapped. The method needs a 4G measurement in every predicted square, and we tested it in one city and with one operator.
+\end{abstract}
+
+\begin{IEEEkeywords}
+5G, coverage map, RSRP, random forest, kriging, spatial cross-validation, MATLAB
+\end{IEEEkeywords}
+
+\section{Introduction}
+Mobile operators use coverage maps to find weak areas and to plan new base stations. The usual measure of coverage is the reference signal received power (RSRP), given in dBm. Values around $-70$~dBm are strong and values around $-110$~dBm are weak. A map can be built by driving through all streets with a phone, but this takes time and money. Challenge Project 151 therefore asks for models that build coverage maps from a limited number of measurements \cite{hub}.
+
+Two student solutions to this project exist \cite{sub1,sub2}. Both predict the signal mainly from location. This works well between measured points, because nearby places have similar signals. It works less well where nothing was measured nearby, and this is where a prediction is most useful.
+
+We ask whether 4G measurements can help. 4G and 5G signals pass the same buildings and streets, and in our data 4G was measured in more places than 5G. Our contributions are:
+\begin{itemize}
+\item We reproduce \Sone{} on its own data, and we repair and adapt \Stwo{}, so that both can be compared fairly on the same data (Section~\ref{sec:baselines}).
+\item We propose a two-step model that predicts 5G from 4G and corrects the result with nearby 5G measurements (Section~\ref{sec:method}).
+\item We test all models at increasing distances from the measurements, up to a region that was not used for training, and we show which part of our model helps in which case (Sections~\ref{sec:setup} and~\ref{sec:results}).
+\end{itemize}
+
+\section{Data}\label{sec:data}
+We use the public measurements of Liu and Peng \cite{liu}. They were collected with phones in the AT\&T network in Indianapolis and are averaged on a grid. One square of the grid is about $43 \times 56$~m. Each row of the files gives the average RSRP of one antenna cell on one frequency in one square.
+
+We keep rows with at least three measurements and an RSRP between $-140$ and $-44$~dBm. The value to predict is the RSRP of the strongest 5G cell of a square, for 5G below 6~GHz. In R1, 4G passes this filter in \squaresFour{} squares and 5G in \squaresFive{}. We use the squares that have both. Table~\ref{tab:data} describes the two regions. We develop our models on R1. R2 is directly south of R1 and has a weaker signal.
+
+\begin{table}[t]
+\caption{The Two Regions}
+\label{tab:data}
+\centering
+\begin{tabular}{lrr}
+\toprule
+ & R1 & R2 \\
+\midrule
+Rows in the raw file & \rowsRone & \rowsRtwo \\
+Measurements behind them (million) & \samplesRone & \samplesRtwo \\
+Squares with 4G and 5G & \squaresRone & \squaresRtwo \\
+Mean 5G signal (dBm) & \meanRone & \meanRtwo \\
+Standard deviation (dB) & \stdRone & \stdRtwo \\
+Squares below $-95$~dBm & \weakShareRone\% & \weakShareRtwo\% \\
+Median measurements per 5G value & \medSamplesRone & \medSamplesRtwo \\
+5G values from fewer than 10 measurements & \fewRone\% & \fewRtwo\% \\
+Correlation of mean 4G with 5G & \corrRone & \corrRtwo \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_maps}
+\caption{Measured signal in region R1. Every small rectangle is one square of the grid. The squares follow the streets.}
+\label{fig:maps}
+\end{figure}
+
+Fig.~\ref{fig:maps} shows the measurements of R1. Two properties of the data guide our method. First, nearby squares are similar. Squares next to each other differ by \diffNear~dB on average, and squares 600 to 700~m apart differ by \diffFar~dB (Fig.~\ref{fig:distance}). Second, 4G carries information about 5G, but not all of it. The correlation between the mean 4G signal and the 5G signal is \corrRone{} in R1 and \corrRtwo{} in R2.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_distance}
+\caption{Mean difference in 5G signal between two squares of R1.}
+\label{fig:distance}
+\end{figure}
+
+\section{Baselines}\label{sec:baselines}
+\subsection{\Sone{} (main baseline)}
+\Sone{} \cite{sub1} predicts RSRP from latitude, longitude and altitude. We use its eight machine learning models. It also contains a path loss model and kriging, but it reports larger errors for them, and \Stwo{} covers both methods. We ran the models with their original settings on its own data (\subOneRows{} points) and with nine random folds, as in the original. Its code does not report every model in the same way. For the neural network and the random forest it reports the best fold, and for the support vector regression the mean of the folds. For the last three models in Table~\ref{tab:rep} the loop never moves to the next fold, so the result comes from a single fold. We computed the numbers in the same way to compare them with the reported ones.
+
+\begin{table}[t]
+\caption{Reproduction of \Sone{} on Its Own Data (RMSE in dB)}
+\label{tab:rep}
+\centering
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{lrrrr}
+\toprule
+ & & \multicolumn{2}{c}{Same reporting} & All folds \\
+\cmidrule(lr){3-4}
+Model & Reported & Ours & Change & Ours \\
+\midrule
+\tablerows{table_reproduction}
+\bottomrule
+\end{tabular}
+\end{table}
+
+Of the \repAll{} errors in Table~\ref{tab:rep}, \repClose{} match within 5\%. The other two depend on a single fold, and the original folds are not known because no random seed was set. The lowest errors of \Sone{} come from Gaussian processes trained by hand in the Regression Learner app. No script exists for them. Our approximation of the exponential one gives \gpRerun~dB, while \gpReported~dB was reported. In all later tests we correct the loop and use every fold.
+
+\subsection{\Stwo{} (second baseline)}
+\Stwo{} \cite{sub2} uses a log-distance path loss formula, kriging, path loss with kriging, and a Gaussian process. Its data are not in the repository, so its numbers cannot be reproduced. Its code also contains errors. The main one is that the kriging equations receive distances in metres where they need semivariances. With the original code, both kriging models have errors between \origMin{} and \origMax~dB on our data. We repaired five errors, which are listed in \texttt{sub2\_fit\_predict.m}, and we use only the repaired models here. This favours the baseline.
+
+\subsection{Changes for our data}
+Our data have no altitude and no time, so both baselines run without these inputs. In \Stwo{} the cell of a test square is taken from the nearest training square, because the true cell is only known after measuring 5G. Cells with fewer than ten training squares are left out of its path loss and kriging models. The code files list every change.
+
+\section{Proposed Method}\label{sec:method}
+Our model works in two steps (Fig.~\ref{fig:method}). It is a form of regression kriging \cite{hengl}. \Stwo{} also combines a trend with kriging, but its trend is a path loss formula. Ours is learned from 4G.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\footnotesize, node distance=4mm and 5mm, >=latex,
+  b/.style={draw=ink, align=center, minimum height=8.5mm, text width=22mm, inner sep=2pt},
+  m/.style={b, fill=tint}]
+\node[b] (lte) {4G in the square\\(five inputs)};
+\node[m, right=of lte] (rf) {Random forest};
+\node[b, right=of rf] (p) {First prediction};
+\node[b, below=of lte] (near) {5G measured\\nearby};
+\node[m, right=of near] (gp) {Kriging of the\\forest's errors};
+\node[b, right=of gp] (c) {Correction};
+\node[b, draw=ours, line width=0.9pt, below=of c] (y) {5G prediction\\(sum of both)};
+\draw[->] (lte) -- (rf); \draw[->] (rf) -- (p);
+\draw[->] (near) -- (gp); \draw[->] (gp) -- (c);
+\draw[->] (c) -- (y);
+\draw[->] (p.east) -- ++(2.5mm,0) |- (y.east);
+\end{tikzpicture}
+\caption{The proposed model. Location is used only in the kriging step, and only as distance.}
+\label{fig:method}
+\end{figure}
+
+\subsection{Step 1: 5G from 4G}
+For each square $s$ we compute five inputs $\mathbf{z}(s)$ from its 4G measurements:
+\begin{itemize}
+\item the strongest 4G signal,
+\item the mean 4G signal over all cells and frequencies,
+\item the number of different 4G cells,
+\item the strongest low-band signal (700--850~MHz) minus the strongest mid-band signal (1900--2300~MHz),
+\item the mean of the strongest 4G signals within 100~m.
+\end{itemize}
+The fourth input is a hint about obstacles, because low frequencies pass through buildings better than high ones. A random forest \cite{breiman} with 200 trees learns the function $f$ from $\mathbf{z}$ to the 5G signal. The forest does not receive the location. What it learns is therefore not tied to the streets it was trained on.
+
+\subsection{Step 2: correction with nearby 5G}
+The forest makes similar errors in neighbouring squares. We compute its error at each training square $s_i$,
+\begin{equation}
+e_i = y_i - f_{-i}\bigl(\mathbf{z}(s_i)\bigr),
+\end{equation}
+where $f_{-i}$ is a forest that did not see this square (five folds within the training data). Errors on squares that the forest has already seen would be too small. The final prediction is
+\begin{equation}
+\hat{y}(s) = f\bigl(\mathbf{z}(s)\bigr) + \mathbf{k}(s)^{\top}\left(\mathbf{K} + \sigma^2\mathbf{I}\right)^{-1}\mathbf{e},
+\end{equation}
+where $\mathbf{K}$ contains the covariances between the training squares, $\mathbf{k}(s)$ contains those between $s$ and the training squares, and $\sigma^2$ is the measurement noise. The covariance falls with the distance $d$ as $\sigma_e^2\exp(-d/\ell)$. The function \texttt{fitrgp} learns $\sigma$, $\sigma_e$ and $\ell$ from the training squares. In our tests on R1, $\ell$ was between \rangeMin{} and \rangeMax~m. Far from all measurements the correction goes to zero, and the prediction of the forest remains.
+
+\section{Experimental Setup}\label{sec:setup}
+We hide squares, train on the rest and predict the hidden ones. Four tests answer different questions (Fig.~\ref{fig:tests}).
+\begin{itemize}
+\item \textbf{Nearby.} Nine random folds of R1, as in \Sone{}. The median distance from a hidden square to the nearest training square is \nearRand~m.
+\item \textbf{District.} R1 is cut into five connected districts, and one is hidden at a time. The median distance is \nearDist~m. Random folds give errors that are too low for this case, because neighbouring squares are similar \cite{roberts}.
+\item \textbf{R1 to R2.} We train on R1 and test on R2 (\nearRtwoFwd~m).
+\item \textbf{R2 to R1.} The reverse, with only \squaresRtwo{} training squares (\nearRtwoRev~m).
+\end{itemize}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_tests}
+\caption{Hidden squares (orange) and training squares (grey). In (a) and (b) one fold is shown. In (c) the lower region is R2.}
+\label{fig:tests}
+\end{figure}
+
+All models use the same squares and the same folds. The folds were created once and not changed. The 5G values of hidden squares are never given to a model. We report the root mean squared error (RMSE) and the mean absolute error (MAE) over all hidden squares, and for the first two tests also the mean and standard deviation of the RMSE over the folds. We did not tune the settings of our model on these tests. The forest has 200 trees and otherwise the MATLAB defaults, and all random seeds are fixed.
+
+\section{Results}\label{sec:results}
+\subsection{Comparison with the baselines}
+Table~\ref{tab:results} gives the errors of all models. For each test we compare our model with the best of the twelve baseline models in that test. This is a strict comparison, because no single baseline model is the best everywhere.
+
+\begin{table*}[t]
+\caption{Errors of All Models on the AT\&T Data in dB (Lowest RMSE of Each Test in Bold)}
+\label{tab:results}
+\centering
+\setlength{\tabcolsep}{4.6pt}
+\begin{tabular}{llrrcrrcrrrr}
+\toprule
+ & & \multicolumn{3}{c}{Nearby} & \multicolumn{3}{c}{District} & \multicolumn{2}{c}{R1 to R2} & \multicolumn{2}{c}{R2 to R1} \\
+\cmidrule(lr){3-5}\cmidrule(lr){6-8}\cmidrule(lr){9-10}\cmidrule(lr){11-12}
+ & Model & RMSE & MAE & RMSE per fold & RMSE & MAE & RMSE per fold & RMSE & MAE & RMSE & MAE \\
+\midrule
+\tablerows{table_results}
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\textbf{Nearby.} Our RMSE of \oursRand~dB is level with the best baseline (\bestRand~dB). The MAE of that baseline is slightly lower than ours (\bestMaeRand{} against \oursMaeRand~dB). When measurements are close, location is enough.
+
+\textbf{District.} Our RMSE is \gainDist\% lower than that of the best baseline (\oursDist{} against \bestDist~dB). That baseline is the nearest neighbours model of \Sone{}. We have a lower error than this model in \districtsWon{} of the five districts, and a higher one in the remaining district (\lostOurs{} against \lostKnn~dB).
+
+\textbf{New region.} From R1 to R2 our RMSE is \gainRtwoFwd\% lower than that of the best baseline (\oursRtwoFwd{} against \bestRtwoFwd~dB). In the reverse direction it is \gainRtwoRev\% lower (\oursRtwoRev{} against \bestRtwoRev~dB). The baselines carry the signal level of R1 into R2, which has a weaker signal. Even the best one predicts values that are \biasBest~dB too high on average, while ours are \biasOurs~dB too high.
+
+\subsection{What each part contributes}
+Our model uses more information than the baselines. Table~\ref{tab:parts} therefore separates the effect of the 4G inputs from that of kriging.
+
+\begin{table}[t]
+\caption{RMSE of the Parts of Our Model in dB}
+\label{tab:parts}
+\centering
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrrrr}
+\toprule
+ & Nearby & District & R1 to R2 & R2 to R1 \\
+\midrule
+\tablerows{table_parts}
+\bottomrule
+\end{tabular}
+\end{table}
+
+The first and the fourth row use the same forest with different inputs. From R1 to R2, replacing location by 4G reduces the error from \rfLocRtwoFwd{} to \rfLteRtwoFwd~dB. The gain in new places therefore comes from the 4G information and not from a better algorithm. Near measurements the opposite holds. There the 4G forest alone has \rfLteRand~dB, and kriging brings the error down to \oursRand~dB. In the new region R2, the 4G forest without kriging is slightly better than the full model. We keep both steps because the combination is the best or close to the best in every test, so that one model can be used for all cases.
+
+\subsection{Training error and generalization}\label{sec:overfit}
+A model can memorize the squares it was trained on. We therefore also measured the error on the training squares themselves (Fig.~\ref{fig:overfit}). There is no separate validation set, because we have only \squaresRone{} squares. Instead, every square of R1 is hidden once.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_overfit}
+\caption{Error on the training squares and in three of the tests. Compare the models within one test. The tests differ in difficulty, because the signal varies less in R2 than in R1.}
+\label{fig:overfit}
+\end{figure}
+
+The two forests in Fig.~\ref{fig:overfit}(a) differ only in their inputs. Their training errors are almost the same (\trainLoc{}~dB with location and \trainLte{}~dB with 4G). In the new region the error of the forest on location rises to \rfLocRtwoFwd~dB, while the forest on 4G stays at \rfLteRtwoFwd~dB. What the first forest learned about places in R1 is of no use in R2. The relation between 4G and 5G still holds there.
+
+Our full model and the Gaussian processes of the baselines fit their training squares closely (Fig.~\ref{fig:overfit}(b)). Their training errors are \trainOurs{}, \trainSubOne{} and \trainSubTwo~dB, but on hidden squares nearby all three have more than 6~dB. A low training error therefore says little about a model, and we do not use it to compare models. The difference appears on distant squares, where the error of our model stays lower than that of the baselines.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_trees}
+\caption{Error while trees are added, with 4G as input. The training error is that of the nearby test. Boosting starts far above the range shown.}
+\label{fig:trees}
+\end{figure}
+
+Our model is not trained in epochs, so it has no loss curve. The closest counterpart is the error while trees are added to the forest (Fig.~\ref{fig:trees}). After about 30 trees the error on hidden squares stays level. Gradient boosting, which we tried but did not keep (Section~\ref{sec:tried}), overfits. From 50 to 200 trees its training error falls from \boostTrainFifty{} to \boostTrainEnd~dB, while its error on hidden squares rises from \boostNearFifty{} to \boostNearEnd~dB nearby and from \boostDistFifty{} to \boostDistEnd~dB in the district test. The kriging step is fitted at once and is not part of this figure.
+
+\subsection{Finding weak areas}
+An operator mainly wants to find weak squares. In R2, \weakSquares{} of the \squaresRtwo{} squares are below $-95$~dBm. Trained on R1, our model finds \weakFoundOurs{} of them (\weakRecOurs\%), and the baseline with the lowest RMSE finds \weakFoundBest{} (\weakRecBest\%), as Fig.~\ref{fig:weak} shows. Our model marks \weakFalseOurs{} other squares as weak by mistake, and the baseline \weakFalseBest{}. This means that \weakPrecOurs\% of the squares marked by our model are weak, against \weakPrecBest\% for the baseline. The F1 score combines both percentages. It is \weakRtwoFwd{} for our model and \bestWeakRtwoFwd{} for this baseline, which also has the highest F1 score of all baseline models in this test. The F1 score should not be read alone, because about half of R2 is weak. Marking every square as weak would give \weakAll{}, but such a map would be of no use.
+
+Within R1 we do not have this advantage. The highest F1 score of the baseline models is \topWeakRand{} in the nearby test and \topWeakDist{} in the district test, against \weakRand{} and \weakDist{} for our model.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_weak}
+\caption{Squares of R2 below $-95$~dBm (amber). The models were trained on R1. (b) is the baseline with the lowest RMSE in this test.}
+\label{fig:weak}
+\end{figure}
+
+\subsection{Other ways of splitting the map}
+The result could depend on how we cut R1. We therefore repeated the test with 3 to 25 parts and ten splits each, and compared our model with the strongest baseline models on R1 (Fig.~\ref{fig:splits}). With connected districts, our model has the lowest RMSE in all \spatialSplits{} splits, which contain \splitMaps{} different maps. The mean advantage is between \gainSplitMin{} and \gainSplitMax~dB, depending on the baseline and the number of parts. With random parts, all models are close to each other. The splits reuse the same squares, so they are not independent experiments. The result also hardly depends on the random seed. With ten seeds, the RMSE of our model lies between \seedMinRand{} and \seedMaxRand~dB in the nearby test and between \seedMinDist{} and \seedMaxDist~dB in the district test.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_splits}
+\caption{RMSE for different numbers of parts. Points are means over ten splits, and bars show one standard deviation.}
+\label{fig:splits}
+\end{figure}
+
+\subsection{Other models we tried}\label{sec:tried}
+Table~\ref{tab:tried} shows the main models that we tried before the final one. The single tree and gradient boosting use the same five 4G inputs. The third model is a forest that receives the location together with the 4G inputs. In R2 its predictions are \biasLocLte~dB too high on average, while those of the forest on 4G alone are \biasLte~dB too high. The switching model uses the nearest neighbours of \Sone{} close to measurements and this third model farther away. The per-cell model first predicts the signal of every 5G cell and then the strongest signal of the square. We did not run it from R2 to R1. All of these models have higher errors than the final model in every test that we ran.
+
+\begin{table}[t]
+\caption{RMSE in dB of the Models That We Did Not Keep}
+\label{tab:tried}
+\centering
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrrrr}
+\toprule
+ & Nearby & District & R1 to R2 & R2 to R1 \\
+\midrule
+\tablerows{table_tried}
+\bottomrule
+\end{tabular}
+\end{table}
+
+We also added three inputs to the final model. They are the strongest low-band 4G signal, the estimated distance to the strongest 4G cell, and the number of strong 4G cells. We had decided before the first run to keep them only if the error fell in both R1 tests. It did not fall in the nearby test, so the model stays with five inputs. Over ten seeds the mean RMSE changed from \extraFiveRand{} to \extraEightRand~dB in the nearby test and from \extraFiveDist{} to \extraEightDist~dB in the district test.
+
+In a last trial we replaced the forest by TabPFN \cite{tabpfn}, a neural network for tables that is already trained, and kept the kriging step. Version~2 gave \tabTwoRand~dB in the nearby test and \tabTwoDist~dB in the district test, and version~3.5 gave \tabThreeRand{} and \tabThreeDist~dB. These errors are slightly lower than ours, by less than 0.2~dB. We still keep the random forest. We ran TabPFN with one seed only and did not test it on R2, and the forest is easier to explain. TabPFN runs in Python, and the code of this trial is not in our repository.
+
+\section{Discussion}
+Table~\ref{tab:compare} compares the three approaches.
+
+\begin{table*}[t]
+\caption{Comparison of the Approaches}
+\label{tab:compare}
+\centering
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.5cm}LLL}
+\toprule
+ & \Sone{} & \Stwo{} & Ours \\
+\midrule
+Model choice & Eight general machine learning models & Path loss formula, kriging and a Gaussian process & Random forest followed by kriging of its errors \\
+\addlinespace
+Feature engineering & Latitude, longitude, altitude & Latitude, longitude, cell ID, time & Five summaries of the 4G signal; location only as distance in the kriging step \\
+\addlinespace
+Training strategy & All points together & One path loss or kriging model per cell; Gaussian process trained on 1\% of the data & Kriging is trained on errors at squares that the forest did not see \\
+\addlinespace
+Evaluation metrics & RMSE on random folds; best, mean or last fold depending on the model & Kriging tested on the points it was built from & RMSE and MAE over all hidden squares, the same folds for all models; F1 score for weak squares \\
+\addlinespace
+Robustness and generalization & Not tested away from the measurements & Not tested away from the measurements & Tested on hidden districts, on a second region in both directions, and with other splits and seeds \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\textbf{Strengths.} Our model is as good as the best baseline near measurements and clearly better far from them. It does not need a separate model for each case, because the correction disappears by itself where no measurements are near. In R1, 4G was measured in more squares than 5G (\squaresFour{} against \squaresFive{}), so the model can also predict squares without a 5G measurement.
+
+\textbf{Weaknesses.} Every predicted square needs a 4G measurement. The baselines only need its location. Our model has two steps and is harder to explain than nearest neighbours. Near measurements it brings no gain over the baselines.
+
+\textbf{Limits of the study.} We compared several models on the same squares (Section~\ref{sec:tried}). We chose the final model because it was better than our previous one in both tests on R1, so its errors on R1 may be slightly optimistic. We chose models without location inputs after a first look at the results on R2. The errors on R2 are therefore not from a completely untouched test. The test from R2 to R1 was run afterwards and shows the same order. R2 lies next to R1, and both belong to one city and one operator, so we cannot say how the model behaves in another city. Some 5G values rest on fewer than ten measurements and are uncertain. The baselines ran without altitude and time, which they were designed to use. Finally, we could not test our model on the data of the two submissions, because these data do not contain separate 4G and 5G measurements of the same places.
+
+\section{Conclusion}
+We predicted 5G signal strength from 4G measurements and corrected the result with nearby 5G measurements. Compared with the best model of two earlier solutions, the error is about the same close to measurements and \gainDist\% to \gainRtwoFwd\% lower in places without nearby 5G measurements. The comparison of the parts shows that 4G helps in new places and kriging helps near measurements. The next step is a test in another city and with another operator.
+
+\section*{Code and Data}
+\raggedright\setlength{\parindent}{1em}\indent The code, the results and this report are at \url{https://github.com/hasanyazarr/myz307e-5g-signal-coverage}. The baselines are in \texttt{baselines/} and our model is in \texttt{models/krige\_fit\_predict.m}. The script \texttt{models/main\_table.m} collects all results, and \texttt{report/make\_report\_inputs.m} writes every number, table and figure of this report from them.
+
+\section*{AI Usage}
+Large language models (Claude Opus 5.5 and 5.6, used through a coding agent) were used iteratively to write the source code and run the experiments, to draft this report, and to design the presentation. All code, results and documents were reviewed by the students. We confirm that the results in this report come from the stored outputs of our experiments, and we take full responsibility for the content.
+
+\begin{thebibliography}{1}\raggedright
+\bibitem{hub} MathWorks, ``Signal coverage maps using measurements and machine learning,'' MATLAB and Simulink Challenge Project Hub, Project 151. [Online]. Available: \url{https://github.com/mathworks/MATLAB-Simulink-Challenge-Project-Hub}
+\bibitem{sub1} A. Rajgopalan, ``Advanced machine learning for RSRP coverage map prediction,'' IISc Bangalore, 2025. [Online]. Available: \url{https://github.com/anandr16910/Signal-Coverage-Maps-Using-Interpolation-techniques-and-ML}
+\bibitem{sub2} J. Fang and Y. Ye, ``Signal coverage maps using measurements and machine learning,'' Shanghai Jiao Tong University, 2022. [Online]. Available: \url{https://github.com/OxygenFunction/coverageMap}
+\bibitem{liu} Y. Liu and C. Peng, ``A close look at 5G in the wild: Unrealized potentials and implications,'' in \emph{Proc. IEEE INFOCOM}, 2023, pp. 1--10. Data: \url{https://github.com/mssn/INFOCOM23-5GMeas}
+\bibitem{hengl} T. Hengl, G. B. M. Heuvelink, and D. G. Rossiter, ``About regression-kriging: From equations to case studies,'' \emph{Computers \& Geosciences}, vol. 33, no. 10, pp. 1301--1315, 2007.
+\bibitem{breiman} L. Breiman, ``Random forests,'' \emph{Machine Learning}, vol. 45, no. 1, pp. 5--32, 2001.
+\bibitem{roberts} D. R. Roberts \emph{et al.}, ``Cross-validation strategies for data with temporal, spatial, hierarchical, or phylogenetic structure,'' \emph{Ecography}, vol. 40, no. 8, pp. 913--929, 2017.
+\bibitem{tabpfn} N. Hollmann \emph{et al.}, ``Accurate predictions on small data with a tabular foundation model,'' \emph{Nature}, vol. 637, no. 8045, pp. 319--326, 2025.
+\end{thebibliography}
+
+\end{document}

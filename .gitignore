@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+.DS_Store
+
+# Local working notes and assignment brief (not part of the submission)
+AGENTS.md
+Group Project for MYZ 307E.pdf
+docs/superpowers/
+learn/
+
+# Report version with student numbers
+report/report_ninova.*
+
+# Design-tool artifacts
+.impeccable/
+PRODUCT.md
+DESIGN.md

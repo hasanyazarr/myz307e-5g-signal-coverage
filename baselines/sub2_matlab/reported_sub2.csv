@@ -1,0 +1,5 @@
+model,reported_rmse,source
+LDPL,79.68,Final report Table 3.1; LDPL_test.m computes the mean squared error without the square root
+OK,1.064*10e3,Final report Table 3.1 (as printed); evaluated on the points used for the interpolation
+OKD,0.532*10e3,Final report Table 3.1 (as printed); evaluated on the points used for the interpolation
+GPR,2.431,Final report section 4.5; rational quadratic GPR with longitude latitude cell ID and time; trained on 1% of the rows

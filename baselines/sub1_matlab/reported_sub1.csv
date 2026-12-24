@@ -1,0 +1,9 @@
+model,reported_rmse,source
+NN,4.1425,ML_in_RSRP_prediction.md 9-fold table (better_models.m)
+RF,3.3919,ML_in_RSRP_prediction.md 9-fold table (better_models.m)
+SVR,5.5004,ML_in_RSRP_prediction.md 9-fold table (better_models.m)
+GB,4.8598,ML_in_RSRP_prediction.md 9-fold table (better_models.m)
+KNN,3.863,ML_in_RSRP_prediction.md 9-fold table (better_models.m)
+GLM,12.817,ML_in_RSRP_prediction.md 9-fold table (better_models.m)
+GPR_ardse,,no number reported for GPR.m
+GPR_exp,2.49,ML_in_RSRP_prediction.md Regression Learner table row Exponential (optimizable variant: 2.28)
