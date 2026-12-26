@@ -1,8 +1,9 @@
-function [yhat, yfit] = fit_predict(model, Xtr, ytr, Xte, seed, varargin)
+function [yhat, yfit, mdl] = fit_predict(model, Xtr, ytr, Xte, seed, varargin)
 %FIT_PREDICT Train one model on (Xtr, ytr) and predict the unseen rows Xte.
 %
 %   yhat  predictions for Xte
 %   yfit  predictions for the training rows (shows how much is memorized)
+%   mdl   the trained model (not for "mean")
 %
 %   Extra name-value arguments go to TreeBagger ("rf" only); the main results
 %   use none. nested_rf uses them for its grid search.

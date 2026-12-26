@@ -33,3 +33,15 @@ test = (1:numel(y))' > numel(t.TestData.y);
 verifyLessThan(t, correction(1), -3);
 verifyEqual(t, correction(2), 0, 'AbsTol', 0.1);
 end
+
+function test_saved_model_gives_the_reported_predictions(t)
+% main.m must show the A-R2 results of the report, not those of another model.
+root = fileparts(fileparts(fileparts(mfilename('fullpath'))));
+model = load(fullfile(root, 'models', 'trained', 'forest_kriging_r1.mat')).model;
+P = readtable(fullfile(root, 'models', 'results', 'r2_predictions.csv'));
+S = load_region("r2");
+S = S(~isnan(S.rsrp), :);
+verifyEqual(t, [S.lat, S.lon, S.rsrp], [P.lat, P.lon, P.rsrp], 'AbsTol', 1e-9);
+X = [S.lte_max, S.lte_mean, S.lte_n_cells, S.lte_low_mid_gap, S.lte_nearby];
+verifyEqual(t, krige_predict(model, X, [S.x_m, S.y_m]), P.rf_krige, 'AbsTol', 1e-6);
+end
